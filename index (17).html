@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Braide 5D TV</title>
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="theme-color" content="#0a7a46">
+<style>
+:root{color-scheme:light dark;--bg:#f5f8f6;--card:#fff;--ink:#14251c;--line:#cfdcd4;--go:#0a7a46}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1a14;--card:#18261e;--ink:#e6f0ea;--line:#2c4035;--go:#4cc98a}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:640px;padding:12px;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+h1{display:flex;align-items:center;gap:10px;font-size:1.3rem;margin:0 0 10px}h1 img{border-radius:10px}
+video{width:100%;aspect-ratio:16/9;background:#000;border-radius:6px}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px;min-height:44px}
+.row{display:flex;gap:8px;margin:8px 0}.row>*{flex:1;min-width:0}
+ul{list-style:none;padding:0;margin:0}
+li{display:flex;border-bottom:1px solid var(--line)}
+li button{border:0;background:none;text-align:left}
+.ch{flex:1;min-width:0}.on{color:var(--go);font-weight:700}
+.fav{color:var(--go);font-size:1.3rem;text-align:center;min-width:48px}
+[hidden]{display:none!important}
+</style></head><body>
+<h1><img src="/icon-192.png" alt="" width="48" height="48">Braide 5D TV</h1>
+<section id="player" hidden>
+  <video id="v" controls playsinline preload="none"></video>
+  <button type="button" id="full" style="width:100%;padding:12px;margin:8px 0;font-size:16px">⛶ Full screen</button>
+  <div class="row">
+    <select id="quality" aria-label="Video quality">
+      <option value="low">Lowest (Data Saver)</option><option value="mid">Medium</option><option value="best">Best</option>
+    </select>
+    <button id="stop">Stop</button>
+  </div>
+  <p id="info" role="status"></p>
+</section>
+<div class="row">
+  <select id="group" aria-label="Group"><option value="">All groups</option><option value="fav">★ Favorites</option></select>
+  <select id="country" aria-label="Country"><option value="">All countries</option><option value="ng">Nigeria</option></select>
+</div>
+<div class="row"><input id="q" type="search" placeholder="Search channels" aria-label="Search channels"></div>
+<p id="status" role="status"></p>
+<ul id="list"></ul>
+<button id="more" hidden>Show more channels</button>
+<script>
+const $ = id => document.getElementById(id), v = $("v");
+let favs = [];
+try { favs = JSON.parse(localStorage.getItem("favs")) || []; } catch {}
+let hls, page = 0, req = 0, playing = "";
+
+function row(c) {
+  const li = document.createElement("li"), b = document.createElement("button"), f = document.createElement("button");
+  b.className = "ch" + (c.url === playing ? " on" : "");
+  b.textContent = c.name;
+  b.onclick = () => { document.querySelectorAll(".on").forEach(e => e.classList.remove("on")); b.classList.add("on"); play(c); };
+  const paint = () => {
+    const is = favs.some(x => x.url === c.url);
+    f.textContent = is ? "★" : "☆";
+    f.setAttribute("aria-label", (is ? "Remove from" : "Add to") + " favorites: " + c.name);
+  };
+  f.className = "fav"; paint();
+  f.onclick = () => {
+    favs = favs.some(x => x.url === c.url) ? favs.filter(x => x.url !== c.url) : [...favs, c];
+    try { localStorage.setItem("favs", JSON.stringify(favs)); } catch {}
+    paint();
+    if ($("group").value === "fav") load(true);
+  };
+  li.append(b, f); $("list").append(li);
+}
+
+let all = [];
+const names = {Kids:"Children",Animation:"Cartoons",Religious:"Religion",Undefined:"Other"};
+
+function load(reset) {
+  if (!all.length) return;
+  page = reset ? 0 : page + 1;
+  if (reset) $("list").textContent = "";
+  const g = $("group").value, c = $("country").value, q = $("q").value.trim().toLowerCase();
+  const list = (g === "fav" ? favs : all).filter(x =>
+    (!g || g === "fav" || x.groups.includes(g)) && (!c || x.country === c) && x.name.toLowerCase().includes(q));
+  list.slice(page * 100, page * 100 + 100).forEach(row);
+  $("more").hidden = list.length <= page * 100 + 100;
+  $("status").textContent = list.length ? list.length + " channels" : "No channels found.";
+}
+
+// extra groups, guessed from the station's name and country
+const extra = {
+  "Christian": /church|christ|gospel|jesus|god|faith|dove|redemption|emmanuel|catholic|ewtn|daystar|tbn|hillsong|bible/i,
+  "Islamic": /islam|quran|muslim|sunnah|huda|makkah|madani/i,
+  "Football and Sports": /football|soccer|sport|fight|wrestl|golf|racing/i,
+  "Nollywood and African movies": /nolly|afri.*(movie|cinema|magic)/i,
+  "Action and Western movies": /action|western|thriller/i,
+  "Crime and Mystery": /crime|mystery|detective|court/i,
+  "Nature and Wildlife": /nature|wild|animal|earth/i,
+  "History and Science": /history|science|space|discover|nasa/i,
+  "Food and Home": /food|cook|kitchen|chef|home|garden/i,
+  "Technology": /\btech|cyber|digital/i
+};
+const africa = "ng gh ke za eg et tz ug cm sn ci rw zm zw bw na mw lr sl gm ao mz ma dz tn ly sd ss so cd cg ga bj tg ne ml bf".split(" ");
+function addGroups(x) {
+  for (const [g, re] of Object.entries(extra)) if (re.test(x.name)) x.groups.push(g);
+  if (x.country === "ng") x.groups.push("Nigerian stations");
+  if (africa.includes(x.country)) x.groups.push("African stations");
+}
+
+async function start() {
+  $("status").textContent = "Loading channels…";
+  try {
+    const res = await fetch("https://iptv-org.github.io/iptv/languages/eng.m3u");
+    if (!res.ok) throw 0;
+    let info = "";
+    for (const line of (await res.text()).split("\n")) {
+      const t = line.trim();
+      if (t.startsWith("#EXTINF")) info = t;
+      else if (t && !t.startsWith("#") && info) {
+        // a secure page can only play https streams
+        const groups = (info.match(/group-title="([^"]*)"/)?.[1] || "Undefined").split(";");
+        if (t.startsWith("https:") && !groups.includes("XXX")) all.push({
+          url: t, groups,
+          name: info.slice(info.lastIndexOf(",") + 1),
+          country: info.match(/tvg-id="[^"@]*\.([a-z]{2})(@|")/)?.[1] || ""
+        });
+        info = "";
+      }
+    }
+    all.forEach(addGroups);
+    all.sort((a, b) => a.name.localeCompare(b.name));
+    [...new Set(all.flatMap(x => x.groups))].sort().forEach(g => $("group").add(new Option(names[g] || g, g)));
+    const regions = new Intl.DisplayNames(["en"], { type: "region" });
+    [...new Set(all.map(x => x.country))].filter(c => c && c !== "ng")
+      .map(c => [regions.of(c === "uk" ? "GB" : c.toUpperCase()), c])
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .forEach(([n, c]) => $("country").add(new Option(n, c)));
+    load(true);
+  } catch {
+    $("status").textContent = "Could not load channels. Check your connection and reload.";
+  }
+}
+
+function level() {
+  const n = hls.levels.length, q = $("quality").value;
+  // order by bitrate, because not every playlist is sorted
+  const order = hls.levels.map((_, i) => i).sort((a, b) => hls.levels[a].bitrate - hls.levels[b].bitrate);
+  return order[q === "low" ? 0 : q === "mid" ? Math.floor(n / 2) : n - 1];
+}
+
+function info() {
+  const l = hls.levels[level()];
+  $("info").textContent = (l.bitrate ? "About " + Math.round(l.bitrate * 0.00045) + " MB per hour." : "Data use unknown.") +
+    (hls.levels.length < 2 ? " This channel has only one quality." : "");
+}
+
+function stop() {
+  if (hls) { hls.destroy(); hls = null; }
+  v.pause(); v.removeAttribute("src"); v.load();
+}
+
+const lib = () => window.Hls ? Promise.resolve() : new Promise((ok, no) => {
+  const s = document.createElement("script");
+  s.src = "https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.13/hls.min.js";
+  s.onload = ok; s.onerror = () => { s.remove(); no(); };
+  document.head.append(s);
+});
+
+async function play(c) {
+  stop(); playing = c.url;
+  $("player").hidden = false; $("info").textContent = "Loading " + c.name + "…";
+  scrollTo(0, 0);
+  try { await lib(); } catch {}
+  if (playing !== c.url) return;
+  stop();
+  if (window.Hls && Hls.isSupported()) {
+    $("quality").disabled = false;
+    hls = new Hls({ autoStartLoad: false, maxBufferLength: 12, maxMaxBufferLength: 20, backBufferLength: 0 });
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      const i = level();
+      hls.startLevel = i; hls.loadLevel = i; hls.startLoad();
+      info(); v.play().catch(() => {});
+    });
+    hls.on(Hls.Events.ERROR, (_, d) => {
+      if (d.fatal) { stop(); $("info").textContent = "This channel is not playing. Try another one."; }
+    });
+    hls.loadSource(c.url); hls.attachMedia(v);
+  } else {
+    $("quality").disabled = true;
+    $("info").textContent = "This browser chooses the quality itself.";
+    v.src = c.url; v.play().catch(() => {});
+  }
+}
+
+$("quality").onchange = () => { if (hls && hls.levels.length) { hls.nextLevel = level(); info(); } };
+$("full").onclick = () => {
+  const v = $("v");
+  if (v.requestFullscreen) v.requestFullscreen().then(() => screen.orientation?.lock?.("landscape")).catch(() => {});
+  else if (v.webkitEnterFullscreen) { try { v.webkitEnterFullscreen(); } catch (e) {} }
+};
+$("stop").onclick = () => { playing = ""; stop(); $("player").hidden = true; };
+$("country").onchange = $("group").onchange = () => load(true);
+let t; $("q").oninput = () => { clearTimeout(t); t = setTimeout(() => load(true), 600); };
+$("more").onclick = () => load(false);
+document.addEventListener("visibilitychange", () => {
+  if (!hls) return;
+  if (document.hidden) { v.pause(); hls.stopLoad(); } else hls.startLoad();
+});
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
+start();
+</script>
+</body></html>
